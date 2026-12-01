@@ -359,6 +359,7 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      margin-bottom: 12px;
       overflow: hidden;
     }
 
@@ -375,6 +376,20 @@
 
     .outcome-tag.bad {
       color: var(--fail-bright);
+    }
+
+    .json-box {
+      max-height: 150px;
+      overflow: auto;
+      background: var(--surface-3);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 10px 11px;
+      font-size: 0.72rem;
+      line-height: 1.45;
+      color: var(--text);
+      white-space: pre-wrap;
+      word-break: break-word;
     }
   </style>
 </head>
@@ -443,6 +458,12 @@
         <span class="box-label" style="margin:0;">LAST OUTCOME</span>
         <span id="outcomeVal" class="outcome-tag">--</span>
       </div>
+
+      <div class="box-head">
+        <span class="box-label">API Response</span>
+        <span class="box-meta">UUIDLOOKUP_QUERY</span>
+      </div>
+      <pre id="apiResponseVal" class="json-box">null</pre>
     </section>
   </main>
 
@@ -458,6 +479,7 @@
     const userValEl = document.getElementById('userVal');
     const passValEl = document.getElementById('passVal');
     const outcomeValEl = document.getElementById('outcomeVal');
+    const apiResponseValEl = document.getElementById('apiResponseVal');
 
     let isRunning = false;
 
@@ -476,6 +498,21 @@
         pulseDotEl.classList.add('stopped');
         statusBadgeEl.classList.add('stopped');
       }
+    }
+
+    function renderApiResponse(data) {
+      const responseObj = Object.prototype.hasOwnProperty.call(data, 'apiResponse')
+        ? data.apiResponse
+        : data.lastResponseData;
+
+      if (responseObj === undefined || responseObj === null) {
+        apiResponseValEl.textContent = 'null';
+        return;
+      }
+
+      apiResponseValEl.textContent = typeof responseObj === 'string'
+        ? responseObj
+        : JSON.stringify(responseObj, null, 2);
     }
 
     function applyState(data) {
@@ -498,6 +535,7 @@
         outcomeValEl.classList.add('bad');
       }
 
+      renderApiResponse(data);
       updateStatusIndicator(data.statusText, isRunning);
 
       actionBtn.disabled = isRunning;
@@ -529,7 +567,12 @@
         });
         const data = await res.json();
         if (data.state) {
-          applyState(data.state);
+          applyState({
+            ...data.state,
+            apiResponse: Object.prototype.hasOwnProperty.call(data, 'apiResponse')
+              ? data.apiResponse
+              : data.state.lastResponseData,
+          });
         } else {
           await syncStatus();
         }
