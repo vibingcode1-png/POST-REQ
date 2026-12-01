@@ -12,7 +12,7 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = process.env.PORT || 3000;
 const BASE_URL = 'https://vision.hmwsinc.com:4200';
-const SCRIPT_NAME = 'UUDLookup_Query';
+const SCRIPT_NAME = 'UUIDLookup_Query';
 
 // Hardcoded credentials para sa login session
 const HARDCODED_USERNAME = 'kharslee';
@@ -115,8 +115,8 @@ async function requestLogin(username, password) {
   };
 }
 
-// Hakbang 2: Isang POST request sa /api/executeScript/read-only?script=UUDLookup_Query dala ang bagong UUID
-async function postUUDLookupQuery(requestBody = {}, cookieString = '') {
+// Hakbang 2: Isang POST request sa /api/executeScript/read-only?script=UUIDLookup_Query
+async function postUUIDLookupQuery(requestBody = {}, cookieString = '') {
   const headers = {
     'Content-Type': 'application/json',
     Accept: 'application/json, text/plain, */*',
@@ -184,11 +184,9 @@ async function runLoginThenPost(extraPayload = {}) {
       return;
     }
 
-    // Gumawa ng bagong UUID kada matagumpay na login
     const newUuid = crypto.randomUUID();
     requestState.lastGeneratedUuid = newUuid;
 
-    // Kung may kailangang ibang field name ang server imbes na `uuid`, puwede mong palitan dito
     const postPayload = {
       ...extraPayload,
       uuid: newUuid,
@@ -198,7 +196,7 @@ async function runLoginThenPost(extraPayload = {}) {
     requestState.lastStep = `POST /api/executeScript/read-only?script=${SCRIPT_NAME}`;
 
     const cookieString = loginRes.cookieString || process.env.SESSION_COOKIE || '';
-    const postRes = await postUUDLookupQuery(postPayload, cookieString);
+    const postRes = await postUUIDLookupQuery(postPayload, cookieString);
     const postOk = evaluateResult(postRes.data, postRes.status);
 
     requestState.lastStatusCode = postRes.status;
@@ -212,7 +210,7 @@ async function runLoginThenPost(extraPayload = {}) {
       requestState.totalFailed += 1;
       requestState.lastOutcome = 'FAILED';
       requestState.statusText = 'Failed';
-      requestState.lastError = 'Nag-fail ang POST request sa UUDLookup_Query.';
+      requestState.lastError = 'Nag-fail ang POST request sa UUIDLookup_Query.';
     }
   } catch (err) {
     requestState.totalFailed += 1;
