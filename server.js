@@ -94,6 +94,27 @@ function evaluateResult(payload, httpStatus) {
   return true;
 }
 
+function normalizeUuidList(extraPayload = {}, fallbackUuid) {
+  const rawList = extraPayload.uuidList ?? extraPayload.uuids;
+
+  if (Array.isArray(rawList) && rawList.length > 0) {
+    return JSON.stringify(rawList.map(String));
+  }
+
+  if (typeof rawList === 'string' && rawList.trim().length > 0) {
+    try {
+      const parsed = JSON.parse(rawList);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return JSON.stringify(parsed.map(String));
+      }
+    } catch {
+      return rawList;
+    }
+  }
+
+  return JSON.stringify([fallbackUuid]);
+}
+
 // Hakbang 1: Login gamit ang hardcoded credentials
 async function requestLogin(username, password) {
   const response = await httpClient.get('/api/login', {
@@ -187,9 +208,10 @@ async function runLoginThenPost(extraPayload = {}) {
     const newUuid = crypto.randomUUID();
     requestState.lastGeneratedUuid = newUuid;
 
+    const { uuidList: _ignoredUuidList, uuids: _ignoredUuids, ...restPayload } = extraPayload;
     const postPayload = {
-      ...extraPayload,
-      uuid: newUuid,
+      ...restPayload,
+      uuidList: normalizeUuidList(extraPayload, newUuid),
     };
 
     requestState.statusText = 'Posting Query';
@@ -243,7 +265,7 @@ app.post('/api/send-once', async (req, res) => {
 
   return res.json({
     ok: requestState.lastOutcome === 'SUCCESS',
-    message: 'Tapos na ang login, paggawa ng bagong UUID, at single POST request.',
+    message: 'Tapos na ang login at single POST request.',
     uuid: requestState.lastGeneratedUuid,
     state: requestState,
   });
