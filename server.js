@@ -115,6 +115,10 @@ function normalizeUuidList(extraPayload = {}, fallbackUuid) {
   return JSON.stringify([fallbackUuid]);
 }
 
+function formatJsonLog(entry) {
+  return JSON.stringify(entry, null, 2);
+}
+
 // Hakbang 1: Login gamit ang hardcoded credentials
 async function requestLogin(username, password) {
   const response = await httpClient.get('/api/login', {
@@ -198,7 +202,7 @@ async function runLoginThenPost(extraPayload = {}) {
     if (!loginOk) {
       requestState.totalFailed += 1;
       requestState.lastStatusCode = loginRes.status;
-      requestState.lastResponseData = loginRes.data;
+      requestState.lastResponseData = null;
       requestState.lastOutcome = 'FAILED';
       requestState.statusText = 'Login Failed';
       requestState.lastError = 'Hindi pumasok ang login credentials o nagbalik ng failure response.';
@@ -224,6 +228,15 @@ async function runLoginThenPost(extraPayload = {}) {
     requestState.lastStatusCode = postRes.status;
     requestState.lastResponseData = postRes.data;
 
+    console.log(
+      formatJsonLog({
+        endpoint: `/api/executeScript/read-only?script=${SCRIPT_NAME}`,
+        uuid: newUuid,
+        status: postRes.status,
+        response: postRes.data,
+      })
+    );
+
     if (postOk) {
       requestState.totalSuccess += 1;
       requestState.lastOutcome = 'SUCCESS';
@@ -237,11 +250,20 @@ async function runLoginThenPost(extraPayload = {}) {
   } catch (err) {
     requestState.totalFailed += 1;
     requestState.lastStatusCode = err.response?.status || null;
-    requestState.lastResponseData = err.response?.data || null;
+    requestState.lastResponseData = err.response?.data ?? null;
     requestState.lastOutcome = 'ERROR';
     requestState.lastError = err.message;
     requestState.statusText = 'Error';
-    console.error(`[${requestState.lastStep}] Error:`, err.message);
+
+    console.error(
+      formatJsonLog({
+        endpoint: `/api/executeScript/read-only?script=${SCRIPT_NAME}`,
+        uuid: requestState.lastGeneratedUuid,
+        status: err.response?.status || null,
+        error: err.message,
+        response: err.response?.data ?? null,
+      })
+    );
   } finally {
     requestState.running = false;
     requestState.finishedAt = new Date().toISOString();
@@ -267,14 +289,25 @@ app.post('/api/send-once', async (req, res) => {
     ok: requestState.lastOutcome === 'SUCCESS',
     message: 'Tapos na ang login at single POST request.',
     uuid: requestState.lastGeneratedUuid,
+    statusCode: requestState.lastStatusCode,
+    apiResponse: requestState.lastResponseData,
     state: requestState,
   });
 });
 
 app.get('/api/status', (req, res) => {
-  res.json({ ...requestState });
+  res.json({
+    ...requestState,
+    apiResponse: requestState.lastResponseData,
+  });
 });
 
 app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT} -> target: ${requestState.targetUrl}`);
+  console.log(
+    formatJsonLog({
+      event: 'server_started',
+      port: PORT,
+      targetUrl: requestState.targetUrl,
+    })
+  );
 });
