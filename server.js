@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
@@ -13,12 +14,13 @@ const PORT = process.env.PORT || 3000;
 const BASE_URL = 'https://vision.hmwsinc.com:4200';
 const SCRIPT_NAME = 'UUDLookup_Query';
 
+// Hardcoded credentials para sa login session
 const HARDCODED_USERNAME = 'kharslee';
 const HARDCODED_PASSWORD = '123456789';
 
 const httpClient = axios.create({
   baseURL: BASE_URL,
-  timeout: 10000,
+  timeout: 12000,
   httpAgent: new http.Agent({ keepAlive: true, maxSockets: 10 }),
   httpsAgent: new https.Agent({
     keepAlive: true,
@@ -32,6 +34,7 @@ const httpClient = axios.create({
 });
 
 app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 app.get('/', (req, res) => {
@@ -100,8 +103,7 @@ async function requestLogin(username, password) {
       _t: Date.now(),
     },
     headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
+      Accept: 'application/json, text/plain, */*',
       'Cache-Control': 'no-cache',
     },
   });
@@ -113,11 +115,11 @@ async function requestLogin(username, password) {
   };
 }
 
-// Hakbang 2: Isang POST request sa /api/executeScript/read-only?script=UUDLookup_Query
+// Hakbang 2: Isang POST request sa /api/executeScript/read-only?script=UUDLookup_Query dala ang bagong UUID
 async function postUUDLookupQuery(requestBody = {}, cookieString = '') {
   const headers = {
     'Content-Type': 'application/json',
-    Accept: 'application/json',
+    Accept: 'application/json, text/plain, */*',
     'Cache-Control': 'no-cache',
     ...(cookieString ? { Cookie: cookieString } : {}),
   };
@@ -142,10 +144,12 @@ async function postUUDLookupQuery(requestBody = {}, cookieString = '') {
 const requestState = {
   running: false,
   statusText: 'Idle',
+  lastStep: 'None',
   targetUrl: `${BASE_URL}/api/executeScript/read-only?script=${SCRIPT_NAME}`,
   script: SCRIPT_NAME,
   username: HARDCODED_USERNAME,
   password: HARDCODED_PASSWORD,
+  lastGeneratedUuid: null,
   totalAttempts: 0,
   totalSuccess: 0,
   totalFailed: 0,
@@ -157,9 +161,10 @@ const requestState = {
   lastError: null,
 };
 
-async function runLoginThenPost(payload) {
+async function runLoginThenPost(extraPayload = {}) {
   requestState.running = true;
   requestState.statusText = 'Logging In';
+  requestState.lastStep = 'GET /api/login';
   requestState.startedAt = new Date().toISOString();
   requestState.finishedAt = null;
   requestState.lastError = null;
@@ -175,12 +180,25 @@ async function runLoginThenPost(payload) {
       requestState.lastResponseData = loginRes.data;
       requestState.lastOutcome = 'FAILED';
       requestState.statusText = 'Login Failed';
+      requestState.lastError = 'Hindi pumasok ang login credentials o nagbalik ng failure response.';
       return;
     }
 
+    // Gumawa ng bagong UUID kada matagumpay na login
+    const newUuid = crypto.randomUUID();
+    requestState.lastGeneratedUuid = newUuid;
+
+    // Kung may kailangang ibang field name ang server imbes na `uuid`, puwede mong palitan dito
+    const postPayload = {
+      ...extraPayload,
+      uuid: newUuid,
+    };
+
     requestState.statusText = 'Posting Query';
+    requestState.lastStep = `POST /api/executeScript/read-only?script=${SCRIPT_NAME}`;
+
     const cookieString = loginRes.cookieString || process.env.SESSION_COOKIE || '';
-    const postRes = await postUUDLookupQuery(payload, cookieString);
+    const postRes = await postUUDLookupQuery(postPayload, cookieString);
     const postOk = evaluateResult(postRes.data, postRes.status);
 
     requestState.lastStatusCode = postRes.status;
@@ -194,6 +212,7 @@ async function runLoginThenPost(payload) {
       requestState.totalFailed += 1;
       requestState.lastOutcome = 'FAILED';
       requestState.statusText = 'Failed';
+      requestState.lastError = 'Nag-fail ang POST request sa UUDLookup_Query.';
     }
   } catch (err) {
     requestState.totalFailed += 1;
@@ -202,6 +221,7 @@ async function runLoginThenPost(payload) {
     requestState.lastOutcome = 'ERROR';
     requestState.lastError = err.message;
     requestState.statusText = 'Error';
+    console.error(`[${requestState.lastStep}] Error:`, err.message);
   } finally {
     requestState.running = false;
     requestState.finishedAt = new Date().toISOString();
@@ -217,12 +237,16 @@ app.post('/api/send-once', async (req, res) => {
     });
   }
 
-  const payload = req.body?.payload ?? {};
-  await runLoginThenPost(payload);
+  const extraPayload = req.body?.payload && typeof req.body.payload === 'object'
+    ? req.body.payload
+    : {};
+
+  await runLoginThenPost(extraPayload);
 
   return res.json({
     ok: requestState.lastOutcome === 'SUCCESS',
-    message: 'Tapos na ang login at single POST request.',
+    message: 'Tapos na ang login, paggawa ng bagong UUID, at single POST request.',
+    uuid: requestState.lastGeneratedUuid,
     state: requestState,
   });
 });
@@ -232,5 +256,5 @@ app.get('/api/status', (req, res) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Server running on http://localhost:${PORT} -> target: ${requestState.targetUrl}`);
+  console.log(`Server running on port ${PORT} -> target: ${requestState.targetUrl}`);
 });
