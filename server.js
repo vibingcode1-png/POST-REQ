@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
@@ -13,6 +14,7 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const BASE_URL = 'https://vision.hmwsinc.com:4200';
 const SCRIPT_NAME = 'UUIDLookup_Query';
+const NAMES_FILE_PATH = path.join(__dirname, 'name.txt');
 
 // Hardcoded credentials para sa login session
 const HARDCODED_USERNAME = 'kharslee';
@@ -119,6 +121,63 @@ function formatJsonLog(entry) {
   return JSON.stringify(entry, null, 2);
 }
 
+let nameCursor = 0;
+
+async function loadNamesFromFile() {
+  try {
+    const raw = await fs.readFile(NAMES_FILE_PATH, 'utf8');
+    return raw
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+async function pickNameFromFile(preferredName) {
+  if (typeof preferredName === 'string' && preferredName.trim().length > 0) {
+    return preferredName.trim();
+  }
+
+  const names = await loadNamesFromFile();
+  if (names.length === 0) {
+    return '';
+  }
+
+  const selected = names[nameCursor % names.length];
+  nameCursor += 1;
+  return selected;
+}
+
+function applyNameToResponse(apiResponse, nameToApply) {
+  if (!nameToApply) {
+    return apiResponse;
+  }
+
+  if (apiResponse && typeof apiResponse === 'object' && apiResponse.aliases?.alias && typeof apiResponse.aliases.alias === 'object') {
+    return {
+      ...apiResponse,
+      aliases: {
+        ...apiResponse.aliases,
+        alias: {
+          ...apiResponse.aliases.alias,
+          name: nameToApply,
+        },
+      },
+    };
+  }
+
+  if (apiResponse && typeof apiResponse === 'object') {
+    return {
+      ...apiResponse,
+      name: nameToApply,
+    };
+  }
+
+  return apiResponse;
+}
+
 // Hakbang 1: Login gamit ang hardcoded credentials
 async function requestLogin(username, password) {
   const response = await httpClient.get('/api/login', {
@@ -175,6 +234,7 @@ const requestState = {
   username: HARDCODED_USERNAME,
   password: HARDCODED_PASSWORD,
   lastGeneratedUuid: null,
+  lastAssignedName: null,
   totalAttempts: 0,
   totalSuccess: 0,
   totalFailed: 0,
@@ -203,6 +263,7 @@ async function runLoginThenPost(extraPayload = {}) {
       requestState.totalFailed += 1;
       requestState.lastStatusCode = loginRes.status;
       requestState.lastResponseData = null;
+      requestState.lastAssignedName = null;
       requestState.lastOutcome = 'FAILED';
       requestState.statusText = 'Login Failed';
       requestState.lastError = 'Hindi pumasok ang login credentials o nagbalik ng failure response.';
@@ -212,7 +273,14 @@ async function runLoginThenPost(extraPayload = {}) {
     const newUuid = crypto.randomUUID();
     requestState.lastGeneratedUuid = newUuid;
 
-    const { uuidList: _ignoredUuidList, uuids: _ignoredUuids, ...restPayload } = extraPayload;
+    const {
+      uuidList: _ignoredUuidList,
+      uuids: _ignoredUuids,
+      aliasName,
+      name: payloadName,
+      ...restPayload
+    } = extraPayload;
+
     const postPayload = {
       ...restPayload,
       uuidList: normalizeUuidList(extraPayload, newUuid),
@@ -225,15 +293,24 @@ async function runLoginThenPost(extraPayload = {}) {
     const postRes = await postUUIDLookupQuery(postPayload, cookieString);
     const postOk = evaluateResult(postRes.data, postRes.status);
 
+    const selectedName = postOk
+      ? await pickNameFromFile(aliasName ?? payloadName)
+      : '';
+    const updatedResponse = postOk
+      ? applyNameToResponse(postRes.data, selectedName)
+      : postRes.data;
+
     requestState.lastStatusCode = postRes.status;
-    requestState.lastResponseData = postRes.data;
+    requestState.lastResponseData = updatedResponse;
+    requestState.lastAssignedName = selectedName || null;
 
     console.log(
       formatJsonLog({
         endpoint: `/api/executeScript/read-only?script=${SCRIPT_NAME}`,
         uuid: newUuid,
+        assignedName: selectedName || null,
         status: postRes.status,
-        response: postRes.data,
+        response: updatedResponse,
       })
     );
 
@@ -251,6 +328,7 @@ async function runLoginThenPost(extraPayload = {}) {
     requestState.totalFailed += 1;
     requestState.lastStatusCode = err.response?.status || null;
     requestState.lastResponseData = err.response?.data ?? null;
+    requestState.lastAssignedName = null;
     requestState.lastOutcome = 'ERROR';
     requestState.lastError = err.message;
     requestState.statusText = 'Error';
@@ -289,6 +367,7 @@ app.post('/api/send-once', async (req, res) => {
     ok: requestState.lastOutcome === 'SUCCESS',
     message: 'Tapos na ang login at single POST request.',
     uuid: requestState.lastGeneratedUuid,
+    assignedName: requestState.lastAssignedName,
     statusCode: requestState.lastStatusCode,
     apiResponse: requestState.lastResponseData,
     state: requestState,
